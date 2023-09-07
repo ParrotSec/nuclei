@@ -1,0 +1,24 @@
+From: Sophie Brun <sophie@offensive-security.com>
+Date: Fri, 10 Dec 2021 09:08:38 +0100
+Subject: Build doc
+
+---
+ v2/Makefile | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/v2/Makefile b/v2/Makefile
+index e08efb5..3802885 100644
+--- a/v2/Makefile
++++ b/v2/Makefile
+@@ -15,10 +15,7 @@ all: build
+ build:
+ 	$(GOBUILD) $(GOFLAGS) -ldflags '$(LDFLAGS)' -o "nuclei" cmd/nuclei/main.go
+ docs:
+-	if ! which dstdocgen > /dev/null; then
+-		echo -e "Command not found! Install? (y/n) \c"
+-		go get -v github.com/projectdiscovery/yamldoc-go/cmd/docgen/dstdocgen
+-	fi
++	go install github.com/projectdiscovery/yamldoc-go/cmd/docgen/dstdocgen@latest
+ 	$(GOCMD) generate pkg/templates/templates.go
+ 	$(GOBUILD) -o "cmd/docgen/docgen" cmd/docgen/docgen.go
+ 	./cmd/docgen/docgen docs.md nuclei-jsonschema.json
