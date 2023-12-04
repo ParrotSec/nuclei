@@ -6,7 +6,7 @@ Uploaders: Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>
 Build-Depends: debhelper-compat (= 13),
                ca-certificates,
                dh-golang,
-               golang-any,
+               golang-1.21-go | golang-any,
                golang-github-alecthomas-jsonschema-dev,
                golang-github-apex-log-dev,
                golang-github-blang-semver-dev,

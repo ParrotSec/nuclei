@@ -4,7 +4,7 @@
 
 export GOCACHE=$(CURDIR)/vendor
 export GOPATH=$(CURDIR)/vendor
-export PATH := $(PATH):$(CURDIR)/vendor/bin
+export PATH := /usr/lib/go-1.21/bin/:$(PATH):$(CURDIR)/vendor/bin
 
 %:
 	dh $@ --buildsystem=golang
