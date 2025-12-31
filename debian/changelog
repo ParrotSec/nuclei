@@ -1,14 +1,9 @@
-nuclei (2.9.14-0parrot2) lory-updates; urgency=medium
+nuclei (3.6.1-0parrot1) echo; urgency=medium
 
-  * Build using go 1.21.
+  * Sync with Kali packaging.
+  * Import new upstream version.
 
- -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Mon, 04 Dec 2023 17:58:12 +0100
-
-nuclei (2.9.14-0parrot1) lory; urgency=medium
-
-  * Rebuild for Parrot 6.0.
-
- -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Thu, 07 Sep 2023 02:11:21 +0200
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Wed, 31 Dec 2025 14:46:20 +0100
 
 nuclei (2.9.14-0kali1) kali-dev; urgency=medium
 

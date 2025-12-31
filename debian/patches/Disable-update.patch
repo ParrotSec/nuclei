@@ -2,23 +2,19 @@ From: Sophie Brun <sophie@offensive-security.com>
 Date: Wed, 8 Dec 2021 08:40:42 +0100
 Subject: Disable update
 
-Last-Update: 2023-04-20
+Last-Update: 2023-10-27
 Updates must be done with apt.
 ---
- v2/cmd/nuclei/main.go | 2 --
- 1 file changed, 2 deletions(-)
+ cmd/nuclei/main.go | 1 -
+ 1 file changed, 1 deletion(-)
 
-diff --git a/v2/cmd/nuclei/main.go b/v2/cmd/nuclei/main.go
-index 28d1d53..6164a71 100644
---- a/v2/cmd/nuclei/main.go
-+++ b/v2/cmd/nuclei/main.go
-@@ -293,9 +293,7 @@ on extensive configurability, massive extensibility and ease of use.`)
- 		flagSet.CallbackVarP(printTemplateVersion, "templates-version", "tv", "shows the version of the installed nuclei-templates"),
- 		flagSet.BoolVarP(&options.HealthCheck, "health-check", "hc", false, "run diagnostic check up"),
+--- a/cmd/nuclei/main.go
++++ b/cmd/nuclei/main.go
+@@ -468,7 +468,6 @@
  	)
--
+ 
  	flagSet.CreateGroup("update", "Update",
--		flagSet.CallbackVarP(runner.NucleiToolUpdateCallback, "update", "up", "update nuclei engine to the latest released version"),
+-		flagSet.BoolVarP(&updateNucleiBinary, "update", "up", false, "update nuclei engine to the latest released version"),
  		flagSet.BoolVarP(&options.UpdateTemplates, "update-templates", "ut", false, "update nuclei-templates to latest released version"),
  		flagSet.StringVarP(&options.NewTemplatesDirectory, "update-template-dir", "ud", "", "custom directory to install / update nuclei-templates"),
  		flagSet.CallbackVarP(disableUpdatesCallback, "disable-update-check", "duc", "disable automatic nuclei/templates update check"),

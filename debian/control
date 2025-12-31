@@ -1,12 +1,14 @@
 Source: nuclei
 Section: golang
 Priority: optional
-Maintainer: Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>
+Maintainer: Parrot Dev Team <team@parrotsec.org>
 Uploaders: Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>
+XSBC-Orig-Uploaders: Sophie Brun <sophie@kali.org>,
+           Daniel Ruiz de Alegría <daniruiz@kali.org>,
 Build-Depends: debhelper-compat (= 13),
                ca-certificates,
                dh-golang,
-               golang-1.21-go | golang-any,
+               golang-any,
                golang-github-alecthomas-jsonschema-dev,
                golang-github-apex-log-dev,
                golang-github-blang-semver-dev,
@@ -33,10 +35,9 @@ Build-Depends: debhelper-compat (= 13),
                golang-golang-x-net-dev,
                golang-golang-x-oauth2-google-dev,
                golang-yaml.v2-dev
-Standards-Version: 4.6.2
+Standards-Version: 4.7.2
 Homepage: https://github.com/projectdiscovery/nuclei
 Testsuite: autopkgtest-pkg-go
-Rules-Requires-Root: no
 XS-Go-Import-Path: github.com/projectdiscovery/nuclei
 
 Package: nuclei
@@ -44,6 +45,7 @@ Architecture: any
 Depends: ${misc:Depends},
          ${shlibs:Depends}
 Built-Using: ${misc:Built-Using}
+Static-Built-Using: ${misc:Static-Built-Using}
 Description: Fast and customizable vulnerability scanner based on simple YAML based DSL
  This package contains  a fast tool for configurable targeted scanning based on
  templates offering massive extensibility and ease of use.
