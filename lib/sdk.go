@@ -11,6 +11,7 @@ import (
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/nuclei/v3/pkg/authprovider"
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog"
+	metadataindex "github.com/projectdiscovery/nuclei/v3/pkg/catalog/index"
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog/loader"
 	"github.com/projectdiscovery/nuclei/v3/pkg/core"
 	"github.com/projectdiscovery/nuclei/v3/pkg/input/provider"
@@ -19,6 +20,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/output"
 	"github.com/projectdiscovery/nuclei/v3/pkg/progress"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols"
+	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/generators"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/hosterrorscache"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/interactsh"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/protocolinit"
@@ -30,7 +32,6 @@ import (
 	"github.com/projectdiscovery/ratelimit"
 	"github.com/projectdiscovery/retryablehttp-go"
 	"github.com/projectdiscovery/utils/errkit"
-	"github.com/rs/xid"
 )
 
 // NucleiSDKOptions contains options for nuclei SDK
@@ -80,7 +81,11 @@ type NucleiEngine struct {
 	browserInstance  *engine.Browser
 	httpClient       *retryablehttp.Client
 	parser           *templates.Parser
+	ownsParser       bool // true when the engine created the parser and may purge it on Close
 	authprovider     authprovider.AuthProvider
+
+	metadataIndex     *metadataindex.Index
+	metadataIndexOnce sync.Once
 
 	// unexported meta options
 	opts           *types.Options
@@ -89,6 +94,7 @@ type NucleiEngine struct {
 	customWriter   output.Writer
 	customProgress progress.Progress
 	rc             reporting.Client
+	reportingOpts  *reporting.Options
 	executerOpts   *protocols.ExecutorOptions
 
 	// Logger instance for the engine
@@ -96,6 +102,24 @@ type NucleiEngine struct {
 
 	// Temporary directory for SDK-managed template files
 	tmpDir string
+}
+
+func (e *NucleiEngine) getMetadataIndex() *metadataindex.Index {
+	e.metadataIndexOnce.Do(func() {
+		metadataIndex, err := metadataindex.NewDefaultIndex()
+		if err != nil {
+			e.Logger.Warning().Msgf("Could not create metadata cache: %v", err)
+
+			return
+		}
+
+		e.metadataIndex = metadataIndex
+		if err := e.metadataIndex.Load(); err != nil {
+			e.Logger.Warning().Msgf("Could not load metadata cache: %v", err)
+		}
+	})
+
+	return e.metadataIndex
 }
 
 // LoadAllTemplates loads all nuclei template based on given options
@@ -106,11 +130,17 @@ func (e *NucleiEngine) LoadAllTemplates() error {
 	}
 	e.executerOpts.WorkflowLoader = workflowLoader
 
-	e.store, err = loader.New(loader.NewConfig(e.opts, e.catalog, e.executerOpts))
+	loaderConfig := loader.NewConfig(e.opts, e.catalog, e.executerOpts)
+	if e.mode == threadSafe {
+		loaderConfig.MetadataIndex = e.getMetadataIndex()
+	}
+	e.store, err = loader.New(loaderConfig)
 	if err != nil {
 		return errkit.Wrapf(err, "Could not create loader client: %s", err)
 	}
-	e.store.Load()
+	if err := e.store.Load(); err != nil {
+		return errkit.Wrapf(err, "Could not load templates: %s", err)
+	}
 	e.templatesLoaded = true
 	return nil
 }
@@ -235,8 +265,23 @@ func (e *NucleiEngine) closeInternal() {
 	if e.httpxClient != nil {
 		_ = e.httpxClient.Close()
 	}
+	if e.metadataIndex != nil {
+		if err := e.metadataIndex.Save(); err != nil {
+			e.Logger.Warning().Msgf("Could not save metadata cache: %v", err)
+		}
+	}
 	if e.tmpDir != "" {
 		_ = os.RemoveAll(e.tmpDir)
+	}
+	if e.opts != nil {
+		generators.ClearOptionsPayloadMap(e.opts)
+	}
+	// Purge the template caches (compiled templates are heap-heavy) so a
+	// long-running embedder does not retain them for the process lifetime.
+	// Only do this when the engine created the parser; a caller-supplied
+	// parser is an opt-in shared cache the caller owns.
+	if e.ownsParser && e.parser != nil {
+		e.parser.Purge()
 	}
 }
 
@@ -319,8 +364,6 @@ func (e *NucleiEngine) Store() *loader.Store {
 func NewNucleiEngineCtx(ctx context.Context, options ...NucleiSDKOptions) (*NucleiEngine, error) {
 	// default options
 	defaultOptions := types.DefaultOptions()
-	defaultOptions.ExecutionId = xid.New().String()
-
 	e := &NucleiEngine{
 		opts:   defaultOptions,
 		mode:   singleInstance,
@@ -356,4 +399,27 @@ func wait(wg *sync.WaitGroup) <-chan struct{} {
 		wg.Wait()
 	}()
 	return ch
+}
+
+// GetClusterTemplateIDs returns the template IDs for a given cluster ID
+// Returns nil if the cluster ID doesn't exist or engine hasn't executed yet
+func (e *NucleiEngine) GetClusterTemplateIDs(clusterID string) []string {
+	if e.executerOpts == nil || e.executerOpts.ClusterMappings == nil {
+		return nil
+	}
+	templateIDs, ok := e.executerOpts.ClusterMappings.Get(clusterID)
+	if !ok {
+		return nil
+	}
+	return templateIDs
+}
+
+// GetAllClusterMappings returns all cluster mappings
+// Returns nil if engine hasn't executed yet
+func (e *NucleiEngine) GetAllClusterMappings() map[string][]string {
+	if e.executerOpts == nil || e.executerOpts.ClusterMappings == nil {
+		return nil
+	}
+
+	return e.executerOpts.ClusterMappings.GetAll()
 }
