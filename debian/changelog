@@ -1,3 +1,13 @@
+nuclei (3.11.1-0parrot1) echo; urgency=medium
+
+  * New upstream version 3.11.1.
+  * Build with the distribution Go toolchain and fetch modules at build
+    time.
+  * Refresh patches.
+  * Update watch file and drop the obsolete Build-doc patch.
+
+ -- Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>  Wed, 02 Dec 2026 09:15:18 +0100
+
 nuclei (3.6.1-0parrot1) echo; urgency=medium
 
   * Sync with Kali packaging.

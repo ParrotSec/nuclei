@@ -1,0 +1,8 @@
+tar-ignore = .pc
+tar-ignore = bin
+tar-ignore = debian/gocache
+tar-ignore = debian/gomodcache
+tar-ignore = debian/home
+tar-ignore = debian/changelog.dch
+tar-ignore = *~
+tar-ignore = .*.swp

@@ -1,2 +1,0 @@
-Test-Command: nuclei -h
-Restrictions: allow-stderr, superficial

@@ -8,9 +8,11 @@ Updates must be done with apt.
  cmd/nuclei/main.go | 1 -
  1 file changed, 1 deletion(-)
 
---- a/cmd/nuclei/main.go
-+++ b/cmd/nuclei/main.go
-@@ -468,7 +468,6 @@
+Index: nuclei/cmd/nuclei/main.go
+===================================================================
+--- nuclei.orig/cmd/nuclei/main.go
++++ nuclei/cmd/nuclei/main.go
+@@ -486,7 +486,6 @@ on extensive configurability, massive ex
  	)
  
  	flagSet.CreateGroup("update", "Update",

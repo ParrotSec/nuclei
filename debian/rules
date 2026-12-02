@@ -1,24 +1,31 @@
 #!/usr/bin/make -f
 
-#export DH_VERBOSE = 1
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+export DH_VERBOSE = 1
+export HOME := $(CURDIR)/debian/home
+export GOROOT := /usr/lib/go-1.27
+export PATH := $(GOROOT)/bin:$(PATH)
+export GOTOOLCHAIN := local
+export GOFLAGS := -mod=mod -buildvcs=false
+export GOCACHE := $(CURDIR)/debian/gocache
+export GOMODCACHE := $(CURDIR)/debian/gomodcache
 
-export GOCACHE=$(CURDIR)/vendor
-export GOPATH=$(CURDIR)/vendor
-export PATH := $(PATH):$(CURDIR)/vendor/bin
+include /usr/share/dpkg/default.mk
 
 %:
-	dh $@ --buildsystem=golang
+	dh $@
+
+override_dh_auto_clean:
+	dh_clean
+	chmod -R u+w $(CURDIR)/debian/gocache $(CURDIR)/debian/gomodcache 2>/dev/null || true
+	rm -rf $(CURDIR)/bin $(CURDIR)/debian/gocache $(CURDIR)/debian/gomodcache $(CURDIR)/debian/home
 
 override_dh_auto_build:
-	make
+	CGO_ENABLED=0 go build -trimpath -buildmode=pie -o $(CURDIR)/bin/nuclei ./cmd/nuclei
 
 override_dh_auto_install:
-	dh_auto_install -- --no-source
+	install -Dm755 $(CURDIR)/bin/nuclei $(CURDIR)/debian/nuclei/usr/bin/nuclei
 
 override_dh_auto_test:
-	# do not run test
 
 override_dh_dwz:
-	# do not run dh_dwz:
-	# dwz: debian/nuclei/usr/bin/nuclei: Found compressed
-	# .debug_aranges section, not attempting dwz compression

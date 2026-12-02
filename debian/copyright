@@ -3,11 +3,12 @@ Upstream-Name: nuclei
 Source: https://github.com/projectdiscovery/nuclei
 
 Files: *
-Copyright: 2020-2025 ProjectDiscovery
+Copyright: 2020-2026 ProjectDiscovery, Inc.
 License: Expat
 
 Files: debian/*
-Copyright: 2021-2025 Sophie Brun <sophie@kali.org>
+Copyright: 2021-2026 Sophie Brun <sophie@kali.org>
+           2025-2026 Lorenzo "Palinuro" Faletra <palinuro@parrotsec.org>
 License: Expat
 
 License: Expat
