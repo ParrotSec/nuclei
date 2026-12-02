@@ -1,4 +1,5 @@
 Version: 5
-Template: Github
-Owner: projectdiscovery
-Project: nuclei
+
+Source: https://github.com/projectdiscovery/nuclei/tags
+Matching-Pattern: .*/archive/refs/tags/v?([0-9.]+)\.tar\.gz
+Filenamemangle: s/.*\/v?([0-9.]+)\.tar\.gz/nuclei-$1.tar.gz/
