@@ -1,15 +1,16 @@
 package templates
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"reflect"
 	"sync"
 	"sync/atomic"
 
-	"github.com/logrusorgru/aurora"
+	"github.com/logrusorgru/aurora/v4"
 	"github.com/pkg/errors"
-	"gopkg.in/yaml.v2"
+	"github.com/projectdiscovery/nuclei/v3/pkg/utils/yaml"
 
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/nuclei/v3/pkg/catalog/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/globalmatchers"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/offlinehttp"
 	"github.com/projectdiscovery/nuclei/v3/pkg/templates/signer"
+	templateTypes "github.com/projectdiscovery/nuclei/v3/pkg/templates/types"
 	"github.com/projectdiscovery/nuclei/v3/pkg/tmplexec"
 	"github.com/projectdiscovery/nuclei/v3/pkg/utils"
 	"github.com/projectdiscovery/nuclei/v3/pkg/utils/json"
@@ -176,6 +178,7 @@ func Parse(filePath string, preprocessor Preprocessor, options *protocols.Execut
 			newBase.TemplatePath = tplCopy.Options.TemplatePath
 			newBase.TemplateInfo = tplCopy.Options.TemplateInfo
 			newBase.TemplateVerifier = tplCopy.Options.TemplateVerifier
+			newBase.Verified = tplCopy.Options.Verified
 			newBase.RawTemplate = tplCopy.Options.RawTemplate
 
 			if tplCopy.Options.Variables.Len() > 0 {
@@ -250,16 +253,12 @@ func Parse(filePath string, preprocessor Preprocessor, options *protocols.Execut
 //
 // TODO: support all protocols.
 func (template *Template) isGlobalMatchersEnabled() bool {
-	if !template.Options.Options.EnableGlobalMatchersTemplates {
+	caps := CapabilitiesFromOptions(template.Options.Options)
+	if !caps.Has(CapabilityGlobalMatchers) {
 		return false
 	}
 
-	for _, request := range template.RequestsHTTP {
-		if request.GlobalMatchers {
-			return true
-		}
-	}
-	return false
+	return template.requiresGlobalMatchers()
 }
 
 // parseSelfContainedRequests parses the self contained template requests.
@@ -311,11 +310,18 @@ func (template *Template) compileProtocolRequests(options *protocols.ExecutorOpt
 	}
 
 	var requests []protocols.Request
+	caps := CapabilitiesFromOptions(options.Options)
 
 	if template.hasMultipleRequests() {
 		// when multiple requests are present preserve the order of requests and protocols
 		// which is already done during unmarshalling
 		requests = template.RequestsQueue
+		// strip code requests from the multiprotocol queue unless code templates
+		// are enabled (-code), mirroring the single-protocol gate so it also
+		// applies to the SDK/direct Parse path.
+		if !options.Options.EnableCodeTemplates {
+			requests = filterOutCodeRequests(requests)
+		}
 		if options.Flow == "" {
 			options.IsMultiProtocol = true
 		}
@@ -332,7 +338,7 @@ func (template *Template) compileProtocolRequests(options *protocols.ExecutorOpt
 		if template.HasHTTPRequest() {
 			requests = append(requests, template.convertRequestToProtocolsRequest(template.RequestsHTTP)...)
 		}
-		if template.HasHeadlessRequest() && options.Options.Headless {
+		if template.HasHeadlessRequest() && caps.Has(CapabilityHeadless) {
 			requests = append(requests, template.convertRequestToProtocolsRequest(template.RequestsHeadless)...)
 		}
 		if template.HasSSLRequest() {
@@ -344,7 +350,7 @@ func (template *Template) compileProtocolRequests(options *protocols.ExecutorOpt
 		if template.HasWHOISRequest() {
 			requests = append(requests, template.convertRequestToProtocolsRequest(template.RequestsWHOIS)...)
 		}
-		if template.HasCodeRequest() && options.Options.EnableCodeTemplates {
+		if template.HasCodeRequest() && caps.Has(CapabilityCode) {
 			requests = append(requests, template.convertRequestToProtocolsRequest(template.RequestsCode)...)
 		}
 		if template.HasJavascriptRequest() {
@@ -354,6 +360,19 @@ func (template *Template) compileProtocolRequests(options *protocols.ExecutorOpt
 	var err error
 	template.Executer, err = tmplexec.NewTemplateExecuter(requests, options)
 	return err
+}
+
+// filterOutCodeRequests returns the requests with all code-protocol requests
+// removed. Used to enforce the -code gate on the multiprotocol compile path.
+func filterOutCodeRequests(requests []protocols.Request) []protocols.Request {
+	filtered := make([]protocols.Request, 0, len(requests))
+	for _, req := range requests {
+		if req.Type() == templateTypes.CodeProtocol {
+			continue
+		}
+		filtered = append(filtered, req)
+	}
+	return filtered
 }
 
 // convertRequestToProtocolsRequest is a convenience wrapper to convert
@@ -409,8 +428,8 @@ mainLoop:
 	return ErrIncompatibleWithOfflineMatching
 }
 
-// ParseTemplateFromReader reads the template from reader
-// returns the parsed template
+// ParseTemplateFromReader parses a template from an [io.Reader] with optional
+// preprocessing.
 func ParseTemplateFromReader(reader io.Reader, preprocessor Preprocessor, options *protocols.ExecutorOptions) (*Template, error) {
 	data, err := io.ReadAll(reader)
 	if err != nil {
@@ -444,16 +463,31 @@ func ParseTemplateFromReader(reader io.Reader, preprocessor Preprocessor, option
 	}
 
 	// if preprocessor is required / exists in this template
-	// first unmarshal it and check if its verified
-	// persist verified status value and then
-	// expand all preprocessor and reparse template
+	// expand all preprocessors, parse once, then verify against original data
+	generatedConstants := map[string]interface{}{}
 
-	// === signature verification before preprocessors ===
-	template, err := parseTemplate(data, options)
+	// ==== execute preprocessors ======
+	processedData := data
+	for _, v := range allPreprocessors {
+		var replaced map[string]interface{}
+		processedData, replaced = v.ProcessNReturnData(processedData)
+		// preprocess kind of act like a constant and are generated while loading
+		// and stay constant for the template lifecycle
+		generatedConstants = generators.MergeMaps(generatedConstants, replaced)
+	}
+
+	template, err := parseTemplateNoVerify(processedData, options)
 	if err != nil {
 		return nil, err
 	}
-	isVerified := template.Verified
+
+	// add generated constants to constants map and executer options
+	template.Constants = generators.MergeMaps(template.Constants, generatedConstants)
+	template.Options.Constants = template.Constants
+	if err := verifyAndCompileTemplate(template, data); err != nil {
+		return nil, err
+	}
+
 	if !template.Verified && len(template.Workflows) == 0 {
 		// workflows are not signed by default
 		if config.DefaultConfig.LogAllEvents {
@@ -461,33 +495,39 @@ func ParseTemplateFromReader(reader io.Reader, preprocessor Preprocessor, option
 		}
 	}
 
-	generatedConstants := map[string]interface{}{}
-	// ==== execute preprocessors ======
-	for _, v := range allPreprocessors {
-		var replaced map[string]interface{}
-		data, replaced = v.ProcessNReturnData(data)
-		// preprocess kind of act like a constant and are generated while loading
-		// and stay constant for the template lifecycle
-		generatedConstants = generators.MergeMaps(generatedConstants, replaced)
-	}
-	reParsed, err := parseTemplate(data, options)
+	return template, nil
+}
+
+// parseTemplate parses the template and applies verification.
+func parseTemplate(data []byte, srcOptions *protocols.ExecutorOptions) (*Template, error) {
+	template, err := parseTemplateNoVerify(data, srcOptions)
 	if err != nil {
 		return nil, err
 	}
-	// add generated constants to constants map and executer options
-	reParsed.Constants = generators.MergeMaps(reParsed.Constants, generatedConstants)
-	reParsed.Options.Constants = reParsed.Constants
-	reParsed.Verified = isVerified
-	return reParsed, nil
+
+	if err := verifyAndCompileTemplate(template, data); err != nil {
+		return nil, err
+	}
+
+	return template, nil
 }
 
-// this method does not include any kind of preprocessing
-func parseTemplate(data []byte, srcOptions *protocols.ExecutorOptions) (*Template, error) {
+// verifyAndCompileTemplate keeps signature verification before protocol
+// compilation because JavaScript init blocks execute during compilation.
+func verifyAndCompileTemplate(template *Template, data []byte) error {
+	applyTemplateVerification(template, data)
+
+	return compileTemplate(template)
+}
+
+// parseTemplateNoVerify parses the template without applying any verification.
+func parseTemplateNoVerify(data []byte, srcOptions *protocols.ExecutorOptions) (*Template, error) {
 	// Create a copy of the options specifically for this template
 	options := srcOptions.Copy()
-
 	template := &Template{}
+
 	var err error
+
 	switch config.GetTemplateFormatFromExt(template.Path) {
 	case config.JSON:
 		err = json.Unmarshal(data, template)
@@ -499,6 +539,7 @@ func parseTemplate(data []byte, srcOptions *protocols.ExecutorOptions) (*Templat
 			return nil, err
 		}
 	}
+
 	if err != nil {
 		return nil, errkit.Wrapf(err, "failed to parse %s", template.Path)
 	}
@@ -506,6 +547,7 @@ func parseTemplate(data []byte, srcOptions *protocols.ExecutorOptions) (*Templat
 	if utils.IsBlank(template.Info.Name) {
 		return nil, errors.New("no template name field provided")
 	}
+
 	if template.Info.Authors.IsEmpty() {
 		return nil, errors.New("no template author field provided")
 	}
@@ -545,13 +587,13 @@ func parseTemplate(data []byte, srcOptions *protocols.ExecutorOptions) (*Templat
 	options.CreateTemplateCtxStore()
 	options.ProtocolType = template.Type()
 	options.Constants = template.Constants
-
 	// initialize the js compiler if missing
 	if options.JsCompiler == nil {
 		options.JsCompiler = GetJsCompiler() // this is a singleton
 	}
 
 	template.Options = options
+
 	// If no requests, and it is also not a workflow, return error.
 	if template.Requests() == 0 {
 		return nil, fmt.Errorf("no requests defined for %s", template.ID)
@@ -563,40 +605,131 @@ func parseTemplate(data []byte, srcOptions *protocols.ExecutorOptions) (*Templat
 		return nil, errkit.Wrapf(err, "failed to load file refs for %s", template.ID)
 	}
 
+	return template, nil
+}
+
+// compileTemplate prepares a parsed template for execution after its signature
+// verification result is available to protocol compilers.
+func compileTemplate(template *Template) error {
 	if err := template.compileProtocolRequests(template.Options); err != nil {
-		return nil, err
+		return err
 	}
 
 	if template.Executer != nil {
 		if err := template.Executer.Compile(); err != nil {
-			return nil, errors.Wrap(err, "could not compile request")
+			return errors.Wrap(err, "could not compile request")
 		}
+
 		template.TotalRequests = template.Executer.Requests()
 	}
+
 	if template.Executer == nil && template.CompiledWorkflow == nil {
-		return nil, ErrCreateTemplateExecutor
+		return ErrCreateTemplateExecutor
 	}
+
 	template.parseSelfContainedRequests()
+
+	return nil
+}
+
+// applyTemplateVerification verifies a parsed template against the provided data.
+func applyTemplateVerification(template *Template, data []byte) {
+	if template == nil || template.Options == nil {
+		return
+	}
+
+	options := template.Options
+	verificationDigest, digestErr := templateVerificationDigest(data, template)
+	template.verificationDigest = verificationDigest
 
 	// check if the template is verified
 	// only valid templates can be verified or signed
+	if digestErr == nil && options.TemplateVerificationCallback != nil && options.TemplatePath != "" {
+		if cached := options.TemplateVerificationCallback(options.TemplatePath); cached != nil {
+			if cached.ContentDigest == verificationDigest && cached.ContentDigest != ([sha256.Size]byte{}) && cachedTemplateVerificationIsTrusted(cached) {
+				template.Verified = cached.Verified
+				template.TemplateVerifier = cached.Verifier
+				template.verifierFingerprint = cached.VerifierFingerprint
+				options.TemplateVerifier = cached.Verifier
+				// Mirror verification onto options for execution-time checks.
+				options.Verified = cached.Verified
+				//nolint
+				if !(template.Verified && template.TemplateVerifier == "projectdiscovery/nuclei-templates") {
+					template.Options.RawTemplate = data
+				}
+
+				return
+			}
+		}
+	}
+
 	var verifier *signer.TemplateSigner
+
 	for _, verifier = range signer.DefaultTemplateVerifiers {
 		template.Verified, _ = verifier.Verify(data, template)
 		if config.DefaultConfig.LogAllEvents {
 			gologger.Verbose().Msgf("template %v verified by %s : %v", template.ID, verifier.Identifier(), template.Verified)
 		}
+
 		if template.Verified {
 			template.TemplateVerifier = verifier.Identifier()
+			template.verifierFingerprint = verifier.Fingerprint()
 			break
 		}
 	}
+
 	options.TemplateVerifier = template.TemplateVerifier
+	// Mirror verification onto options for code and JavaScript execution.
+	options.Verified = template.Verified
+
 	//nolint
 	if !(template.Verified && verifier.Identifier() == "projectdiscovery/nuclei-templates") {
 		template.Options.RawTemplate = data
 	}
-	return template, nil
+}
+
+// ContentDigest returns the digest used to bind cached signature
+// verification to template and imported-file contents.
+func (template *Template) ContentDigest() [sha256.Size]byte {
+	return template.verificationDigest
+}
+
+// VerifierFingerprint returns the public-key fingerprint for the verifier that
+// authenticated this template.
+func (template *Template) VerifierFingerprint() [sha256.Size]byte {
+	return template.verifierFingerprint
+}
+
+func cachedTemplateVerificationIsTrusted(cached *protocols.TemplateVerification) bool {
+	if !cached.Verified || cached.VerifierFingerprint == ([sha256.Size]byte{}) {
+		return false
+	}
+
+	for _, verifier := range signer.DefaultTemplateVerifiers {
+		if verifier.Identifier() == cached.Verifier && verifier.Fingerprint() == cached.VerifierFingerprint {
+			return true
+		}
+	}
+
+	return false
+}
+
+func templateVerificationDigest(data []byte, template *Template) ([sha256.Size]byte, error) {
+	componentDigests := make([]byte, 0, sha256.Size*(len(template.GetFileImports())+1))
+	dataDigest := sha256.Sum256(data)
+	componentDigests = append(componentDigests, dataDigest[:]...)
+
+	importedContents, complete := template.GetFileImportContents()
+	if !complete {
+		return [sha256.Size]byte{}, errors.New("imported-file content snapshot is incomplete")
+	}
+
+	for _, contents := range importedContents {
+		fileDigest := sha256.Sum256(contents)
+		componentDigests = append(componentDigests, fileDigest[:]...)
+	}
+
+	return sha256.Sum256(componentDigests), nil
 }
 
 // isCachedTemplateValid validates that a cached template is still usable after
